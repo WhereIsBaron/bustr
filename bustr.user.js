@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BUSTR: Jail Bust Assistant + PDA (Baron)
 // @namespace    http://torn.city.com.dot.com.com
-// @version      2.30.2
+// @version      2.30.3
 // @description  Shows your success odds on every jailed target, and how many busts you can make before failure gets likely
 // @updateURL    https://raw.githubusercontent.com/WhereIsBaron/bustr/release/bustr.user.js
 // @downloadURL  https://raw.githubusercontent.com/WhereIsBaron/bustr/release/bustr.user.js
@@ -63,7 +63,7 @@
   ////////////////////////////////////////////////////////////////////////////
 
   const DEBUG = false; // true re-enables console logs
-  const SCRIPT_VERSION = '2.30.2'; // keep in sync with @version above
+  const SCRIPT_VERSION = '2.30.3'; // keep in sync with @version above
 
   const PENALTY_PER_BUST = 128;
   const PENALTY_WINDOW_HOURS = 72;
@@ -99,7 +99,7 @@
   const SUCCESS_LIFT_PIVOT = 0.85;  // no-lift point; matches CAL_NO_PERKS
 
   const ODDS_MODEL = 'bendy';         // 'bendy' (lab3), 'logistic' (lab1) or 'linear' (shipped v2.30.1)
-  const BENDY_W = [3.6635, -0.2098, -1.0055, -1.7896, -6.8128, -3.5211, -0.9519, 3.3284, 3.0749];
+  const BENDY_W = [4.1160, -0.1973, -0.5732, -1.8141, -6.8135, -3.1876, -0.5512, 3.5640, 4.3925];
   const LOGIT_W0 = 2.8596;
   const LOGIT_W_HARD = -0.9196;       // per ln(hardness / skill)
   const LOGIT_W_PEN = -3.4447;        // per 100% of (saturated) penalty
@@ -420,6 +420,10 @@
       else out.push({ ts: t, success: true, api: true });
     });
     return out;
+  }
+  function allBustRows() {
+    const log = (getGlobalBustrState().outcomeLog || []).filter(isRealOutcome);
+    return log.concat(apiFillRows(log, getLogClearedAt(), Infinity)).sort((a, b) => a.ts - b.ts);
   }
   function mergeStoredOutcomeLog() {
     try {
@@ -920,6 +924,7 @@
       scriptVersion: SCRIPT_VERSION,
       exportedAt: new Date().toISOString(),
       platform: { isPDA: isPDA(), useGM }, // which storage code path (GM vs localStorage) this user is on
+      tornLogBusts: (() => { const a = getApiBusts(); return { stored: a.length, newest: a.length ? new Date(a[a.length - 1]).toISOString() : null, filledIn: allBustRows().filter((o) => o.api).length }; })(),
       navStructure: describeNavStructure(), // shape of Torn's nav around #nav-jail (see describeNavStructure)
       badgeState: describeBadge(), // what the nav badge is actually doing on screen (see describeBadge)
       playerLevel: state.playerLevel,
@@ -1930,6 +1935,8 @@ body:not(.dark-mode).bustr--red .bustr-easy-bar .bustr-bar-busts {color: ${LIGHT
 #bustr-settings-panel .bustr-hist-list {max-height: 220px; overflow-y: auto; margin: 4px 0 2px; border: 1px solid #333; border-radius: 4px;}
 #bustr-settings-panel .bustr-hist-row {display: flex; align-items: center; gap: 6px; padding: 4px 6px; font-size: calc(10px * var(--bustr-fs, 1)); border-bottom: 1px solid #262626;}
 #bustr-settings-panel .bustr-hist-row:last-child {border-bottom: 0;}
+#bustr-settings-panel .bustr-hist-day {display: flex; justify-content: space-between; gap: 6px; padding: 4px 6px; font-size: calc(10px * var(--bustr-fs, 1)); font-weight: bold; color: #8ca05a; background: #1e1e1e; border-bottom: 1px solid #262626; position: sticky; top: 0;}
+#bustr-settings-panel .bustr-hist-api {color: #888; font-style: italic;}
 #bustr-settings-panel .bustr-hist-time {color: #888; white-space: nowrap;}
 #bustr-settings-panel .bustr-hist-name {flex: 1; min-width: 0; color: #ddd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
 #bustr-settings-panel .bustr-hist-h {color: #9a9a9a; white-space: nowrap;}
@@ -2152,6 +2159,8 @@ ${lightSurface('#bustr-settings-panel .bustr-hint')}, ${lightSurface('#bustr-set
 ${lightSurface('#bustr-settings-panel .bustr-status')}, ${lightSurface('#bustr-settings-panel .bustr-section')}, ${lightSurface('#bustr-settings-panel .bustr-subsection')} {color: #48601c;}
 ${lightSurface('#bustr-settings-panel .bustr-hist-list')} {border-color: #ccc;}
 ${lightSurface('#bustr-settings-panel .bustr-hist-row')} {border-bottom-color: #e0e0da;}
+${lightSurface('#bustr-settings-panel .bustr-hist-day')} {background: #ecece6; border-bottom-color: #e0e0da; color: #4f6b1f;}
+${lightSurface('#bustr-settings-panel .bustr-hist-api')} {color: #6c6c6c;}
 ${lightSurface('#bustr-settings-panel .bustr-hist-name')} {color: #1a1a1a;}
 ${lightSurface('#bustr-settings-panel .bustr-hist-h')} {color: #4a4a4a;}
 ${lightSurface('#bustr-settings-panel .bustr-hist-pct')} {color: #222;}
@@ -3383,7 +3392,7 @@ ${darkSurface('#bustr-context .bustr-pct-line.bustr-pen--red')} {color: ${redMel
   function histRangeStart(key) {
     const now = new Date();
     if (key === 'today') return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    if (key === '7d') return Date.now() - 7 * 24 * 60 * 60 * 1000;
+    if (key === '7d') return new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime();
     return 0;
   }
   function fmtHistTime(ts, rangeKey) {
@@ -3403,25 +3412,37 @@ ${darkSurface('#bustr-context .bustr-pct-line.bustr-pen--red')} {color: ${redMel
       const rangeSel = document.getElementById('bustr-hist-range');
       const rangeKey = rangeSel ? rangeSel.value : 'today';
       const start = histRangeStart(rangeKey);
-      const entries = (getGlobalBustrState().outcomeLog || [])
-        .filter((o) => o && typeof o.ts === 'number' && o.ts >= start)
-        .sort((a, b) => b.ts - a.ts);
+      const entries = allBustRows().filter((o) => o.ts >= start).reverse();
       const total = entries.length;
       const wins = entries.filter((o) => o.success).length;
+      const nApi = entries.filter((o) => o.api).length;
       const rate = total ? Math.round((wins / total) * 100) : 0;
       const label = rangeKey === 'today' ? 'today' : (rangeKey === '7d' ? 'in the last 7 days' : 'all time');
       sumEl.textContent = total
         ? total + ' bust' + (total === 1 ? '' : 's') + ' ' + label + ' - ' + wins + ' landed (' + rate + '%).'
+          + (nApi ? ' ' + nApi + ' landed from Torn\'s log (made on another device or script; no odds).' : '')
         : 'No busts logged ' + label + '.';
       if (!total) { listEl.innerHTML = '<div class="bustr-hist-empty">Nothing here yet.</div>'; return; }
       const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const perDay = {};
+      entries.forEach((o) => { const k = dayStartOf(o.ts); const d = perDay[k] || (perDay[k] = [0, 0]); d[0]++; if (o.success) d[1]++; });
+      const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      let lastDay = null;
       listEl.innerHTML = entries.map((o) => {
+        let head = '';
+        const k = dayStartOf(o.ts);
+        if (rangeKey !== 'today' && k !== lastDay) {
+          lastDay = k;
+          const dd = new Date(k);
+          head = '<div class="bustr-hist-day"><span>' + DOW[dd.getDay()] + ' ' + dd.getDate() + ' ' + MON_SHORT[dd.getMonth()] + '</span>'
+            + '<span>' + perDay[k][0] + ' bust' + (perDay[k][0] === 1 ? '' : 's') + ' - ' + perDay[k][1] + ' landed</span></div>';
+        }
         const outClass = o.success ? 'bustr-ho-success' : (o.jailed ? 'bustr-ho-jailed' : 'bustr-ho-fail');
-        const outTitle = o.success ? 'Busted' : (o.jailed ? 'Failed - got jailed' : 'Failed');
-        const name = o.nm ? esc(o.nm) : '-';
+        const outTitle = o.api ? 'Busted (from Torn\'s log)' : (o.success ? 'Busted' : (o.jailed ? 'Failed - got jailed' : 'Failed'));
+        const name = o.api ? '<span class="bustr-hist-api">from Torn log</span>' : (o.nm ? esc(o.nm) : '-');
         const pct = (typeof o.pred === 'number') ? o.pred + '%' : '-';
         const h = (typeof o.h === 'number') ? 'H' + o.h : '';
-        return '<div class="bustr-hist-row">'
+        return head + '<div class="bustr-hist-row">'
           + '<span class="bustr-hist-outcome ' + outClass + '" title="' + outTitle + '"></span>'
           + '<span class="bustr-hist-time">' + fmtHistTime(o.ts, rangeKey) + '</span>'
           + '<span class="bustr-hist-name">' + name + '</span>'
@@ -3459,12 +3480,7 @@ ${darkSurface('#bustr-context .bustr-pct-line.bustr-pen--red')} {color: ${redMel
     const arch = getDayArchive();
     const map = {};
     Object.keys(arch.days).forEach((k) => { map[k] = arch.days[k].slice(); });
-    const log = getGlobalBustrState().outcomeLog || [];
-    const filled = apiFillRows(log, Math.max(arch.thru, getLogClearedAt()), Infinity);
-    const live = log
-      .filter((o) => o && typeof o.ts === 'number' && o.ts > arch.thru)
-      .concat(filled)
-      .sort((a, b) => a.ts - b.ts);
+    const live = allBustRows().filter((o) => o.ts > arch.thru);
     live.forEach((o) => { const k = String(dayStartOf(o.ts)); addBustToDay(map[k] = map[k] || newDayTotals(), o); });
     return { map, arch, live };
   }
@@ -4439,7 +4455,7 @@ ${darkSurface('#bustr-context .bustr-pct-line.bustr-pen--red')} {color: ${redMel
         playerLevel = getGlobalBustrState().playerLevel;
       }
       sanitizeOutcomeLog(); // strip synthetic/test rows before they sync or reach the stats
-      try { if (!getGlobalBustrState().selfCalFit) refitFromExistingOutcomes(); } catch (e) { /* advisory; refits on next bust / panel open */ }
+      try { refitFromExistingOutcomes(); } catch (e) { /* advisory; refits on next bust / panel open */ }
       CloudSync.initFromLoad(); // pull+merge cloud history if sync is on (no-op otherwise)
 
       await initController();

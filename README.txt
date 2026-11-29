@@ -23,8 +23,9 @@ WHAT IT DOES
   and more as they build up, from your very first logged bust. It is fully
   passive and reads only the bust-result text Torn already shows you.
 - A bust history in Settings: the busts you attempted and the odds BUSTR showed
-  you, for today, the last 7 days or all time. Captive names stay on your device
-  and are never uploaded.
+  you, for today, the last 7 days or all time, grouped by day. Landed busts BUSTR
+  missed are filled in from Torn's own bust log, so history and Bust stats agree.
+  Captive names stay on your device and are never uploaded.
 - Bust stats on the jail bar: a calendar of your busting - tap any day for its
   busts, landed, failed, arrests, success rate against the odds BUSTR showed,
   plus your best streak and best day. Read-only, from your own logged busts.
