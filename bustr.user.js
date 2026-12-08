@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         BUSTR: Jail Bust Assistant + PDA (Baron)
 // @namespace    http://torn.city.com.dot.com.com
-// @version      2.30.3
+// @version      2.30.4
 // @description  Shows your success odds on every jailed target, and how many busts you can make before failure gets likely
+// @antifeature  tracking Opt-in Cloud sync (off by default) stores your bust stats in the maintainer's database to improve BUSTR's model across users; your key is sent once to confirm your Torn ID and is not stored
 // @updateURL    https://raw.githubusercontent.com/WhereIsBaron/bustr/release/bustr.user.js
 // @downloadURL  https://raw.githubusercontent.com/WhereIsBaron/bustr/release/bustr.user.js
 // @author       Adobi & Ironhydedragon
@@ -63,7 +64,7 @@
   ////////////////////////////////////////////////////////////////////////////
 
   const DEBUG = false; // true re-enables console logs
-  const SCRIPT_VERSION = '2.30.3'; // keep in sync with @version above
+  const SCRIPT_VERSION = '2.30.4'; // keep in sync with @version above
 
   const PENALTY_PER_BUST = 128;
   const PENALTY_WINDOW_HOURS = 72;
@@ -940,6 +941,7 @@
       selfCalFit: state.selfCalFit || null, // the self-calibration fit {cal, calFlat, lo, hi, effN, n, ts}; name-free, local only
       outcomeStats: selfCalibrationStats(outcomeLog),
       outcomeLog: nameFreeLog, // no nm (see above)
+      tornReads: getTornReads(), // Torn's own shown chances beside BUSTR's (job perk only; no names)
       timestampsArray: state.timestampsArray || [],
       cache: {
         lastProfileFetchMs: state.lastProfileFetchMs || 0, // when level/perks were last pulled
@@ -984,6 +986,43 @@
     return attempt;
   }
 
+  const TORN_CHANCE_RE = /chance of success is\s*(\d{1,3})\s*%/i;
+  const TORN_READS_KEY = 'bustr_torn_reads';
+  const TORN_READS_MAX = 500;
+  const TORN_READ_DEDUP_MS = 5 * 60 * 1000;
+  function getTornReads() {
+    const a = Store.get(TORN_READS_KEY);
+    return Array.isArray(a) ? a.filter((r) => r && typeof r.tp === 'number' && typeof r.ts === 'number') : [];
+  }
+  function recordTornRead(li, tornPct) {
+    if (!(tornPct >= 0 && tornPct <= 100)) return;
+    const info = getLevelJailDurationInfo(li);
+    if (!info) return;
+    const [level, durationInHours] = info;
+    const h = calcHardnessScore(level, durationInHours);
+    if (pendingAttempt && pendingAttempt.tornPct == null && pendingAttempt.hardness === h) pendingAttempt.tornPct = tornPct;
+    const now = Date.now();
+    const reads = getTornReads();
+    if (reads.some((r) => now - r.ts < TORN_READ_DEDUP_MS && r.tl === level && r.h === h && r.tp === tornPct)) return;
+    const predEl = li.querySelector('.bustr-success-chance');
+    const pred = predEl ? parseInt(predEl.textContent, 10) : NaN;
+    reads.push({
+      ts: now,
+      tp: tornPct,                                // Torn's shown chance
+      pred: Number.isFinite(pred) ? pred : null,  // BUSTR's shown chance for the same row
+      tl: level,                                  // captive level
+      tm: Math.round(durationInHours * 60),       // captive minutes left
+      h,
+      pen: Math.round(calcPenaltyPct(getTimestampsArray()) * 10) / 10,
+      lvl: getPlayerLevel(),
+      cal: getSkillCalibration(),
+    });
+    while (reads.length > TORN_READS_MAX) reads.shift();
+    Store.set(TORN_READS_KEY, reads);
+    CloudSync.pushSoon();
+    log('Torn chance read', { tornPct, pred, h });
+  }
+
   function logOutcome(success, { jailed = false } = {}) {
     const attempt = takePendingAttempt();
     if (!attempt) return;
@@ -1000,6 +1039,7 @@
       nm: attempt.name || '', // captive name for the local history view only - stripped before any cloud push
       ts: Date.now(),
       m: OUTCOME_MODEL_VERSION, // marks this pen as recorded under the corrected penalty model
+      ...(typeof attempt.tornPct === 'number' ? { tp: attempt.tornPct } : {}), // Torn's own shown chance, when it showed one
     });
     while (outcomeLog.length > OUTCOME_LOG_MAX) outcomeLog.shift();
 
@@ -1204,7 +1244,7 @@
     async function push() {
       const a = loadAuth(); if (!a) return;
       const { merged } = await mergeWithCloud(a);
-      await fsPatch(a.uid, { log: stripNm(merged), ...profileSnapshot() });
+      await fsPatch(a.uid, { log: stripNm(merged), tornReads: getTornReads(), ...profileSnapshot() });
     }
     function pushSoon() {
       if (!enabled() || !signedIn()) return;
@@ -1403,6 +1443,12 @@
       for (const mutation of mutationList) {
         const text = (mutation.target.textContent || '').trim();
         if (!text) continue;
+
+        const tornChance = mutation.addedNodes.length > 0 ? TORN_CHANCE_RE.exec(text) : null;
+        if (tornChance) {
+          const rowEl = mutation.target.closest ? mutation.target.closest('ul.user-info-list-wrap > li') : null;
+          if (rowEl) recordTornRead(rowEl, +tornChance[1]);
+        }
 
         if (text.match(/^(You busted ).+/) && mutation.removedNodes.length > 0) {
           observer.disconnect();
@@ -3834,7 +3880,7 @@ ${darkSurface('#bustr-context .bustr-pct-line.bustr-pen--red')} {color: ${redMel
   function showCloudConsent() {
     return showConsentModal(
       'Enable cloud sync?',
-      'Backs up your bust history across your devices, tied to your Torn ID. Stored: your bust stats, plus the perks, level, calibration, BUSTR settings and script version behind your predictions - all to improve BUSTR\'s model. Never your API key, name, or faction. Switching it off deletes your cloud copy.',
+      'Backs up your bust history across your devices, tied to your Torn ID. Stored: your bust stats (and Torn\'s own shown chance, if a job perk shows you one), plus the perks, level, calibration, BUSTR settings and script version behind your predictions - all to improve BUSTR\'s model. Never stored: your API key, name, or faction (the key is sent once to BUSTR\'s sign-in server to confirm your Torn ID, then discarded). Switching it off deletes your cloud copy.',
       'Enable sync'
     );
   }
@@ -3989,7 +4035,7 @@ ${darkSurface('#bustr-context .bustr-pct-line.bustr-pen--red')} {color: ${redMel
     playstyle: ['Play style', 'Changes when the colours flip, not the numbers underneath. Safety uses your thresholds as set. Max count shifts the bands so you spend longer in the orange zone, which raises daily bust volume at the cost of more failures and more jail time. Nothing is ever busted for you either way.'],
     exportHelp: ['Debug export', 'Copies a snapshot for the script maintainer to debug with: your level, settings, detected perks, current penalty, calibration, and logged bust history. Your API key and the names of the players you bust are never included, and this script never reads your username, ID, or faction.'],
     apikey: ['API key', 'BUSTR needs three things from Torn: your level, your bust perks, and your own bust history. "Create a key for BUSTR" opens Torn\'s API page with exactly those (' + API_KEY_SELECTIONS + ') pre-ticked and nothing else, so the key cannot touch your money, mail, or faction. Generate it there, paste it here. The key is stored on this device only and sent nowhere except Torn\'s own API. On PDA the app supplies its own key; saving one here overrides it.'],
-    cloudsync: ['Cloud sync', 'Off by default. When on, your bust history is backed up to a database and merged across your devices, tied to your verified Torn ID. What is stored: your bust stats (hardness, penalty, outcome, time), plus the context behind your predictions - your bust perks, level, calibration, BUSTR settings and script version - all so BUSTR\'s model can be improved across users. Never stored: your API key, name, ID, or faction. Turning it off deletes your cloud copy. Works on desktop and on Torn PDA (recent versions provide the cross-origin support it needs); where that is missing, the option shows as unavailable.'],
+    cloudsync: ['Cloud sync', 'Off by default. When on, your bust history is backed up to a database and merged across your devices, tied to your verified Torn ID. What is stored: your bust stats (hardness, penalty, outcome, time - and, if a job perk makes Torn show you its own chance, that number with the captive\'s level and time left), plus the context behind your predictions - your bust perks, level, calibration, BUSTR settings and script version - all so BUSTR\'s model can be improved across users. The data is kept in the script maintainer\'s database. Never stored: your API key, name, ID, or faction - when you turn sync on, your key is sent once to BUSTR\'s sign-in server, which checks it with Torn to confirm your Torn ID and then discards it. Turning it off deletes your cloud copy. Works on desktop and on Torn PDA (recent versions provide the cross-origin support it needs); where that is missing, the option shows as unavailable.'],
     reset: ['Reset settings', 'Puts every setting in this panel back to its default. Your saved API key and your logged bust history are both kept.'],
     wipe: ['Clear all data', 'Removes everything BUSTR has stored on this device: settings, saved API key, and your entire logged bust history. This cannot be undone.'],
   };
@@ -4162,7 +4208,7 @@ ${darkSurface('#bustr-context .bustr-pct-line.bustr-pen--red')} {color: ${redMel
       <div class="bustr-collapse-body" data-sec-body="clouddebug">
       <div class="bustr-hint" id="bustr-cloud-status"></div>
       <div class="bustr-row"><label>Sync my bust history</label><input type="checkbox" id="bustr-set-cloudsync"></div>
-      <div class="bustr-hint">Off by default. Backs up your bust history plus the perks, level, calibration and BUSTR settings behind your predictions, tied to your Torn ID (used to improve BUSTR's model). Never your API key. Works on desktop and on Torn PDA.</div>
+      <div class="bustr-hint">Off by default. Backs up your bust history plus the perks, level, calibration and BUSTR settings behind your predictions, tied to your Torn ID (used to improve BUSTR's model). Your API key is never stored - it is sent once to confirm your Torn ID. Works on desktop and on Torn PDA.</div>
       <button type="button" class="bustr-btn" id="bustr-set-cloud-delete">Delete my cloud data</button>
       <div id="bustr-debug-export-section">
       <div class="bustr-subsection">Debug export ${q('exportHelp')}</div>

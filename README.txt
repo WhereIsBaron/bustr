@@ -60,9 +60,10 @@ YOUR PRIVACY AND YOUR ACCOUNT COME FIRST
   bust request for one chosen target per tap of its button. Both stay strictly
   one deliberate tap = one request, same page, never more. The full statement
   lives in the COMPLIANCE NOTE at the top of the script, and it is a hard rule.
-- Your API key never leaves your device. It is stored locally and used only for
-  Torn's own official API. It is never uploaded anywhere, including when cloud
-  sync is on.
+- Your API key is stored in your browser and used for Torn's own official API.
+  If you turn on cloud sync, it is also sent once to BUSTR's sign-in server,
+  which checks it with Torn to confirm your Torn ID and then discards it. It is
+  never stored or shared.
 - By default everything BUSTR stores stays on your device, through your userscript
   manager or localStorage on PDA. The only exception is the optional cloud sync
   below, which is off unless you turn it on.
@@ -71,7 +72,9 @@ YOUR PRIVACY AND YOUR ACCOUNT COME FIRST
   so your phone and computer share one history. It asks for explicit consent the
   first time you enable it, and uploads your bust history along with the context
   behind your predictions - your bust perks, level, calibration, BUSTR settings
-  and script version - all so the success model can be improved. The upload is
+  and script version - all so the success model can be improved. If a job perk
+  makes Torn show you its own success chance, that number is stored too, with
+  the captive's level and time left (no names). The upload is
   tied to your verified Torn player ID so your history follows you across devices;
   the uploaded data itself never includes your API key, your name or faction, or
   the names of the players you bust. It can be turned off and its cloud copy
